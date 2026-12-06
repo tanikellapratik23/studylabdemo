@@ -43,13 +43,54 @@ $('#workspace').addEventListener('click',e=>{
   if(e.target.closest('[data-action="clear-filter"]')){filter='all';rebuild();render();}
 });
 document.addEventListener('keydown',e=>{if(/INPUT|TEXTAREA|SELECT|BUTTON|A/.test(e.target.tagName)||mode!=='flash')return;if(e.code==='Space'){e.preventDefault();$('#flip')?.click();}if(e.key==='ArrowRight')advance(1);if(e.key==='ArrowLeft')advance(-1);});
+function handleChoiceShortcut(event) {
+  if (event.defaultPrevented || event.repeat || event.isComposing ||
+      event.altKey || event.ctrlKey || event.metaKey ||
+      event.target.closest('input, textarea, select, [contenteditable]')) return;
+
+  const key = event.key.toLowerCase();
+  const optionIndex = ['a', 'b', 'c', 'd'].indexOf(key);
+  if (mode === 'learn' && learn?.kind === 'choice') {
+    if (optionIndex >= 0 && !learn.answered) {
+      const option = $(`[data-choice="${optionIndex}"]`);
+      if (!option) return;
+      event.preventDefault();
+      option.click();
+      $('#learn-next')?.focus({preventScroll:true});
+    } else if (key === 'enter' && learn.answered && !event.target.closest('button, a')) {
+      const next = $('#learn-next');
+      if (!next) return;
+      event.preventDefault();
+      next.click();
+    }
+  }
+
+  if (mode === 'test' && test && !test.done) {
+    const question = event.target.closest('.test-q[data-single-choice]');
+    if (!question) return;
+    if (optionIndex >= 0) {
+      const option = question.querySelector(`[data-test-option="${optionIndex}"]`);
+      if (!option) return;
+      event.preventDefault();
+      option.click();
+      option.focus({preventScroll:true});
+    } else if (key === 'enter' && question.querySelector('[aria-pressed="true"]')) {
+      const next = question.nextElementSibling;
+      if (!next?.matches('.test-q')) return;
+      event.preventDefault();
+      next.focus();
+    }
+  }
+}
+document.addEventListener('keydown', handleChoiceShortcut);
+
 function choiceSet(c){const same=CARDS.filter(x=>x.group===c.group&&x.a!==c.a);const other=CARDS.filter(x=>x.topic===c.topic&&x.a!==c.a);const seen=new Set([c.a]),wrong=[];for(const x of [...shuffled(same),...shuffled(other),...shuffled(CARDS)]){if(!seen.has(x.a)){seen.add(x.a);wrong.push(x.a);}if(wrong.length===3)break;}return shuffled([c.a,...wrong]);}
 function priorityCards(){return shuffled(CARDS.filter(c=>topic<0||c.topic===topic)).sort((a,b)=>{const rank=c=>{const s=state(c);return (s.misses>0&&s.streak<2?0:s.seen&&s.due<=Date.now()?1:!s.seen?2:3);};return rank(a)-rank(b);});}
 function startLearn(kind){const pool=priorityCards(),cards=pickFresh(pool,Math.min(12,pool.length),recent.learn);recent.learn=cards.map(c=>c.id);learnVariant=(learnVariant+1)%3;learn={kind,variant:learnVariant,queue:recent.learn.slice(),pos:0,correct:0,attempts:0,answered:false,shown:false,choices:null};renderLearn();}
 function renderLearn(){if(!learn){$('#workspace').innerHTML=`<div class="panel"><span class="badge">Up to 12 fresh cards</span><h2 style="margin-top:16px">Recall it before you reveal it.</h2><p class="muted">${topic<0?'All topics':esc(TOPICS[topic])}. Each round rotates away from the questions you just saw. Misses still return at the end so you can correct them.</p><div class="toolbar-group" style="margin-top:24px"><button class="primary" id="learn-choice">Start multiple choice →</button><button id="learn-write">Write from memory</button></div></div><div class="tip"><div><strong>Build confidence with retrieval.</strong><p>Two correct recalls mark a card confident. A miss resets it. Review again when it is due; “Got it” on a flashcard doesn’t count as a tested recall.</p></div></div>`;$('#learn-choice').onclick=()=>startLearn('choice');$('#learn-write').onclick=()=>startLearn('write');return;}
 if(learn.pos>=learn.queue.length){$('#workspace').innerHTML=`<div class="panel empty"><span class="badge">Round complete</span><h2>You put in the work.</h2><p class="muted">${learn.correct} correct across ${learn.attempts} attempts, including retries.<br>Come back to these cards later for another recall check.</p><div class="toolbar-group" style="justify-content:center"><button class="primary" id="learn-another">Another round</button><button data-mode-link="plan">See study plan</button></div></div>`;$('#learn-another').onclick=()=>startLearn(learn.kind);return;}
-const c=CARDS[learn.queue[learn.pos]],prompt=learn.variant===1&&c.blank?c.blank:c.q;if(!learn.choices)learn.choices=choiceSet(c);$('#workspace').innerHTML=`<div class="toolbar"><span><strong>${learn.kind==='write'?'Written recall':'Multiple choice'}</strong> <span class="muted small">· ${learn.pos+1} / ${learn.queue.length}</span></span><button id="end-learn">End round</button></div><div class="progress-track"><span style="width:${learn.pos/learn.queue.length*100}%"></span></div><div class="panel"><span class="badge">${esc(TOPICS[c.topic])}</span><h2 style="margin-top:20px">${esc(prompt)}</h2>${learn.kind==='choice'?`<div class="options">${learn.choices.map((o,i)=>`<button data-choice="${i}" class="option ${learn.answered?(o===c.a?'correct':o===learn.selected?'wrong':''):''}" ${learn.answered?'disabled':''}><span class="muted">${String.fromCharCode(65+i)}.</span> &nbsp;${esc(o)}</button>`).join('')}</div>`:`<label for="recall-input" class="small muted">Write what you remember. Then compare the key ideas.</label><textarea class="input" id="recall-input" rows="3" placeholder="Your answer…" ${learn.shown?'readonly':''}>${esc(learn.typed||'')}</textarea>${!learn.shown?'<button class="primary" id="show-answer">Compare with answer</button>':''}`}${learn.answered||learn.shown?`<div class="feedback ${learn.answered&&!learn.ok?'miss':''}"><strong>${learn.answered?(learn.ok?'Correct — keep it going.':'Keep this one in rotation.'):'Compare the key ideas, not the exact wording.'}</strong><p><b>${esc(c.a)}</b></p><p>${esc(c.why)}</p>${source(c)}<div>${learn.answered?'<button class="primary" id="learn-next">Continue →</button>':'<button class="danger" id="write-miss">Missed a key idea</button> <button class="success" id="write-correct">I recalled it correctly</button>'}</div></div>`:''}</div><p class="small muted">${learn.kind==='write'?'Written answers are self-checked against the reference answer.':'Your next review is due in 10 minutes after one correct answer, or 24 hours after two.'}</p>`;
-$('#end-learn').onclick=()=>{learn=null;renderLearn();};document.querySelectorAll('[data-choice]').forEach(b=>b.onclick=()=>{if(learn.answered)return;learn.selected=learn.choices[Number(b.dataset.choice)];answerLearn(learn.selected===c.a);});if($('#show-answer'))$('#show-answer').onclick=()=>{learn.typed=$('#recall-input').value;learn.shown=true;renderLearn();};if($('#write-miss')){$('#write-miss').onclick=()=>answerLearn(false);$('#write-correct').onclick=()=>answerLearn(true);}if($('#learn-next'))$('#learn-next').onclick=()=>{learn.pos++;learn.answered=false;learn.shown=false;learn.typed='';learn.choices=null;learn.selected=null;renderLearn();};}
+const c=CARDS[learn.queue[learn.pos]],prompt=learn.variant===1&&c.blank?c.blank:c.q;if(!learn.choices)learn.choices=choiceSet(c);$('#workspace').innerHTML=`<div class="toolbar"><span><strong>${learn.kind==='write'?'Written recall':'Multiple choice'}</strong> <span class="muted small">· ${learn.pos+1} / ${learn.queue.length}</span></span><button id="end-learn">End round</button></div><div class="progress-track"><span style="width:${learn.pos/learn.queue.length*100}%"></span></div><div class="panel"><span class="badge">${esc(TOPICS[c.topic])}</span><h2 id="learn-prompt" tabindex="-1" style="margin-top:20px">${esc(prompt)}</h2>${learn.kind==='choice'?`<div class="options">${learn.choices.map((o,i)=>`<button data-choice="${i}" class="option ${learn.answered?(o===c.a?'correct':o===learn.selected?'wrong':''):''}" ${learn.answered?'disabled':''}><span class="muted">${String.fromCharCode(65+i)}.</span> &nbsp;${esc(o)}</button>`).join('')}</div>`:`<label for="recall-input" class="small muted">Write what you remember. Then compare the key ideas.</label><textarea class="input" id="recall-input" rows="3" placeholder="Your answer…" ${learn.shown?'readonly':''}>${esc(learn.typed||'')}</textarea>${!learn.shown?'<button class="primary" id="show-answer">Compare with answer</button>':''}`}${learn.answered||learn.shown?`<div class="feedback ${learn.answered&&!learn.ok?'miss':''}"><strong>${learn.answered?(learn.ok?'Correct — keep it going.':'Keep this one in rotation.'):'Compare the key ideas, not the exact wording.'}</strong><p><b>${esc(c.a)}</b></p><p>${esc(c.why)}</p>${source(c)}<div>${learn.answered?'<button class="primary" id="learn-next">Continue →</button>':'<button class="danger" id="write-miss">Missed a key idea</button> <button class="success" id="write-correct">I recalled it correctly</button>'}</div></div>`:''}</div><p class="small muted">${learn.kind==='write'?'Written answers are self-checked against the reference answer.':'Keyboard: A–D to answer. Enter after feedback to continue.'}</p>`;
+$('#end-learn').onclick=()=>{learn=null;renderLearn();};document.querySelectorAll('[data-choice]').forEach(b=>b.onclick=()=>{if(learn.answered)return;learn.selected=learn.choices[Number(b.dataset.choice)];answerLearn(learn.selected===c.a);});if($('#show-answer'))$('#show-answer').onclick=()=>{learn.typed=$('#recall-input').value;learn.shown=true;renderLearn();};if($('#write-miss')){$('#write-miss').onclick=()=>answerLearn(false);$('#write-correct').onclick=()=>answerLearn(true);}if($('#learn-next'))$('#learn-next').onclick=()=>{learn.pos++;learn.answered=false;learn.shown=false;learn.typed='';learn.choices=null;learn.selected=null;renderLearn();if(learn.kind==='choice')$('#learn-prompt')?.focus({preventScroll:true});};}
 function answerLearn(ok){if(!learn||learn.answered)return;learn.answered=true;learn.ok=ok;learn.attempts++;if(ok)learn.correct++;else learn.queue.push(learn.queue[learn.pos]);recall(CARDS[learn.queue[learn.pos]],ok);renderLearn();}
 function fillPool(){
   const cards=shuffled(CARDS.filter(c=>topic<0||c.topic===topic));
@@ -149,6 +190,7 @@ function startTest(timed, mock = false) {
   },1000);
   renderTest();
   $('#workspace').scrollIntoView({block:'start'});
+  $('.test-q')?.focus({preventScroll:true});
 }
 function testTime() {
   const seconds = Math.max(0,Math.floor((test.deadline ? test.deadline-Date.now() : Date.now()-test.start)/1000));
@@ -194,7 +236,7 @@ function testControl(q) {
   if (q.type === 'multi') {
     return `<div class="options">${q.options.map((a,i)=>`<label class="option multi-option"><input type="checkbox" data-test-multi="${q.id}" data-option="${i}" ${answer?.includes(a)?'checked':''}> ${esc(a)}</label>`).join('')}</div>`;
   }
-  return `<div class="options">${q.options.map((a,i)=>`<button data-test-id="${q.id}" data-test-option="${i}" class="option ${answer===a?'selected':''}" aria-pressed="${answer===a}">${esc(a)}</button>`).join('')}</div>`;
+  return `<div class="options">${q.options.map((a,i)=>`<button data-test-id="${q.id}" data-test-option="${i}" class="option ${answer===a?'selected':''}" aria-pressed="${answer===a}"><span class="muted">${String.fromCharCode(65+i)}.</span> ${esc(a)}</button>`).join('')}</div>`;
 }
 function renderTest() {
   if (!test) return renderTestSetup();
@@ -204,7 +246,8 @@ function renderTest() {
   $('#workspace').innerHTML = `
     <div class="toolbar"><strong>${test.mock?'Mock final':'Practice test'} <span class="muted small">· ${total} questions</span></strong><span class="timer">${test.timed?'Remaining':'Elapsed'} <span id="time-left">${testTime()}</span></span></div>
     ${details ? `<p class="small muted">${details}</p>` : ''}
-    ${test.questions.map((q,i)=>`<section class="panel test-q"><div class="small muted">QUESTION ${i+1} OF ${total} · ${TYPE_LABEL[q.type]}</div><h3>${esc(q.prompt)}</h3>${testControl(q)}</section>`).join('')}
+    ${test.questions.some(q => q.type === 'choice' || q.type === 'tf') ? '<p class="small muted">Focus a single-answer question, then press A–D to select an option and Enter to move on.</p>' : ''}
+    ${test.questions.map((q,i)=>`<section class="panel test-q" tabindex="-1" ${['choice','tf'].includes(q.type)?'data-single-choice':''}><div class="small muted">QUESTION ${i+1} OF ${total} · ${TYPE_LABEL[q.type]}</div><h3>${esc(q.prompt)}</h3>${testControl(q)}</section>`).join('')}
     <div class="panel"><p id="answered-count"></p><button class="primary" id="submit-test">Submit and see results →</button></div>`;
   document.querySelectorAll('[data-test-id]').forEach(button => button.onclick = () => {
     const id = Number(button.dataset.testId);
